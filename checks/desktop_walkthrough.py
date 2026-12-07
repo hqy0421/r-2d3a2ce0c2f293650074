@@ -1,5 +1,6 @@
 """Run the original editor and real press-room widgets using synthetic files."""
 
+from copy import deepcopy
 from pathlib import Path
 import tempfile
 import tkinter as tk
@@ -9,6 +10,49 @@ from xml.etree import ElementTree as ET
 from glyphsplice.design.project import SAMPLE, load
 from glyphsplice.desktop.studio import Studio
 from glyphsplice.desktop.workroom import open_room
+from glyphsplice.instances.renderer import Instance, Unavailable
+from glyphsplice.inspection.correspondence import find_plans
+
+
+def verify_match_nodes(root, studio):
+    project = studio.project
+    glyph = project.glyphs["Q"]
+    masters = project.masters
+    before = {label: [frozenset(contour.polyline()) for contour in glyph.masters[label].contours]
+              for label in masters}
+    try:
+        Instance(project, .4).resolve("Q")
+        raise AssertionError("Q should be unresolved before matching nodes.")
+    except Unavailable:
+        pass
+
+    studio.glyph_key.set("Q")
+    studio.select_glyph()
+    plans = find_plans(glyph, masters)
+    assert len(plans) == 2
+
+    # Cancel must leave the glyph completely untouched.
+    snapshot = deepcopy(glyph)
+    with patch("glyphsplice.desktop.studio.messagebox.askyesnocancel", return_value=None):
+        studio.match_nodes()
+    assert glyph == snapshot
+
+    # Choose "No": rotate the second (Heavy) master.
+    with patch("glyphsplice.desktop.studio.messagebox.askyesnocancel", return_value=False):
+        studio.match_nodes()
+    root.update()
+    for label in masters:
+        for contour, points in zip(glyph.masters[label].contours, before[label], strict=True):
+            assert frozenset(contour.polyline()) == points
+    assert not any(issue.glyph == "Q" for issue in studio.issues)
+    assert Instance(project, .4).resolve("Q").contours
+    assert studio.master_key.get() == masters[1]
+
+    # Restore the studio selection so the rest of the walkthrough behaves as before.
+    studio.glyph_key.set("A")
+    studio.master_key.set(masters[0])
+    studio.select_glyph()
+    print("Tk verified: node correspondence choice, unchanged endpoint ink and interpolated Q.")
 
 
 def main():
@@ -24,6 +68,7 @@ def main():
         studio.specimen_changed()
         studio.set_weight(.5)
         assert studio.proof.placements[1].x == 550
+        verify_match_nodes(root, studio)
         open_room(studio)
         room = studio.press_room
         root.update()

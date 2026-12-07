@@ -8,6 +8,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from glyphsplice.inspection import audit
+from glyphsplice.inspection.correspondence import apply_plan, find_plans
 from glyphsplice.proofing import vector as export
 from glyphsplice.design import project as model
 from glyphsplice.outlines.curves import Contour, add, filled_strips, sub
@@ -97,6 +98,7 @@ class Studio:
         self.glyph_box = self._selector(selector, "Glyph", self.glyph_key, self.select_glyph)
         self.master_box = self._selector(selector, "Master", self.master_key, self.select_glyph)
         ttk.Button(selector, text="Set contour start", command=self.rotate_start).pack(side="right")
+        ttk.Button(selector, text="Match nodes", command=self.match_nodes).pack(side="right", padx=(0, 6))
         self.outline = tk.Canvas(edit, width=470, height=320, background=PAPER,
                                  highlightthickness=1, highlightbackground=GUIDE)
         self.outline.pack(fill="both", expand=True)
@@ -345,6 +347,34 @@ class Studio:
             self.draft.contours[i] = Contour(contour.key, contour.nodes[j:] + contour.nodes[:j])
             self.point = ("node", i, 0)
             self.changed(f"Moved start of {contour.key}")
+
+    def match_nodes(self):
+        glyph = self.project.glyphs[self.glyph_key.get()]
+        plans = find_plans(glyph, self.project.masters)
+        if not plans:
+            self.status.set("No correspondence fits this glyph; both masters were left unchanged.")
+            return
+        if plans[0].rotated_master is None:
+            self.status.set(f"{glyph.key} already corresponds between the masters.")
+            return
+        chosen = plans[0]
+        if len(plans) > 1:
+            first_label, last_label = self.project.masters
+            answer = messagebox.askyesnocancel(
+                "Choose the endpoint to rotate",
+                f"Two equivalent correspondences fit. Rotate the {first_label} master's ring "
+                f"instead of the {last_label} master?\n\n"
+                f"Yes = rotate {first_label} · No = rotate {last_label} · Cancel = keep both unchanged.")
+            if answer is None:
+                self.status.set("Correspondence found but not applied; glyph unchanged.")
+                return
+            chosen = next(plan for plan in plans
+                          if plan.rotated_master == (first_label if answer else last_label))
+        apply_plan(glyph, self.project.masters, chosen)
+        self.master_key.set(chosen.rotated_master)
+        self.point = None
+        self.select_glyph()
+        self.changed(f"Matched nodes of {glyph.key} via the {chosen.rotated_master} master")
 
     def changed(self, message):
         self.dirty = True
